@@ -37,14 +37,16 @@ res = requests.get(
 
 ## 邮件摘要或翻译
 
-使用邮箱 JWT 和 JSON `{ "subject": "...", "text": "..." }` 调用下列接口。标题和正文由客户端提供；Worker 校验邮件归属，不读取或解析原信。调用前可通过 `GET /api/settings` 查看 `enableMailProcessing` 是否为 `true`。
+使用邮箱 JWT 调用下列接口。通过 `GET /api/settings` 的 `enableMailProcessing` 确认可用性，`enableMailProcessingReadFromServer` 表示取信模式。默认传 JSON `{ "subject": "...", "text": "..." }`；Worker 校验邮件归属，不读取或解析原信。
 
 - `POST /api/mails/:mail_id/summarize`：返回 `{ "text": "..." }`。
 - `POST /api/mails/:mail_id/translate`：返回 `{ "subject": "...", "text": "..." }`。可传 `targetLanguage`（`zh`、`en`、`es`、`pt-BR`、`ja` 或 `de`），不传则跟随 `x-lang`。
 
-翻译 HTML 邮件时可用 `html` 代替 `text`，响应为 `{ "subject": "...", "html": "..." }`。Worker 将 HTML 作为字符串交给模型，不解析 HTML。浏览器沿用邮件的安全过滤，不比对译文与原文的排版或链接。点击「查看原文」即可切回。
+客户端提供正文时，可以传 `html` 代替 `text` 来翻译 HTML。启用后端读取时，摘要传 `{}`，翻译传 `{ "format": "html" }`（只翻译纯文本部分则用 `"text"`）；Worker 读取已存储的原信，忽略客户端提供的标题和正文。客户端按实际响应读取 `html` 或 `text` 字段；请求 HTML 但原信没有 HTML 部分时，会回退返回 `text`。浏览器沿用邮件的安全过滤，不比对译文与原文的排版或链接。点击「查看原文」即可切回。
 
 结果不缓存、不入库。参见[站点 AI 服务配置](./ai-extract#mail-processing)。
+
+摘要和翻译共用 8,192 tokens 输出上限，浏览器和 Worker 的外部模型请求超时均为 120 秒。输入上限不变。
 
 ## admin 邮件 API
 
@@ -316,3 +318,23 @@ print(response.json())
 **注意**：`/user_api/mails` 同样返回原始 RFC822 内容；请在客户端解析后提取 `subject`、`text`、`html`。
 
 **注意**：后端 API 已移除关键词过滤功能。如需按内容过滤邮件，请使用前端界面的过滤输入框，该功能可过滤当前显示的页面。
+
+## 用邮箱和密码获取 Token
+
+启用 `ENABLE_ADDRESS_PASSWORD=true` 后，向 Worker 发送 `POST /api/address_login`。登录请求不需要已有 JWT。
+
+```http
+POST /api/address_login
+Content-Type: application/json
+
+{
+  "email": "mailbox@example.com",
+  "password": "<邮箱密码的 SHA-256 小写十六进制值>"
+}
+```
+
+`email` 是完整邮箱地址。将邮箱密码按 UTF-8 编码后计算一次 SHA-256，向 `password` 传入 64 位小写十六进制字符串，不要传明文或对哈希再次计算哈希。若启用了全局 Turnstile，在 JSON 中加上 `cf_token`；若启用了私有站点密码，另加 `x-custom-auth` 请求头。
+
+成功时返回 `{ "jwt": "...", "address": "mailbox@example.com" }`。后续调用邮箱 API（如 `GET /api/settings`）时，将返回的 `jwt` 放在 `Authorization: Bearer <jwt>` 请求头中。请像保管密码一样保护哈希和 JWT。
+
+启用 `ADDRESS_PASSWORD_LOGIN_ONLY=true` 时，Token 从签发起有效 30 天，不是 30 天未使用才过期；未启用时，密码登录签发的原有凭据没有固定的 30 天期限。

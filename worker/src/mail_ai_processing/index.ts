@@ -1,7 +1,7 @@
 import type { Context } from 'hono';
 import { CONSTANTS } from '../constants';
 import type { AiExtractSettings } from '../models';
-import { getBooleanValue } from '../utils';
+import { getBooleanValue, getIntValue } from '../utils';
 import { isAddressInAiAllowlist } from './allowlist';
 import { generateMailText, getMailProcessingProvider } from './providers';
 
@@ -9,13 +9,24 @@ const LANGUAGES = new Map([
     ['zh', 'Simplified Chinese'], ['en', 'English'], ['ja', 'Japanese'],
     ['de', 'German'], ['es', 'Spanish'], ['pt-br', 'Brazilian Portuguese'],
 ]);
-export const MAX_MAIL_PROCESSING_INPUT_LENGTH = 12_000;
+const DEFAULT_INPUT_LENGTH = 24_000;
+const MAX_INPUT_LENGTH = 120_000;
+
+export function getMailProcessingInputLimit(env: Bindings): number {
+    const length = getIntValue(env.MAIL_PROCESSING_MAX_INPUT_LENGTH, DEFAULT_INPUT_LENGTH);
+    if (!Number.isSafeInteger(length) || length < 1) return DEFAULT_INPUT_LENGTH;
+    return Math.min(length, MAX_INPUT_LENGTH);
+}
+
 export type MailProcessingProvider = Parameters<typeof generateMailText>[0];
 
 export const isMailProcessingLanguage = (value: unknown): value is string =>
     typeof value === 'string' && LANGUAGES.has(value.toLowerCase());
 
-export async function getMailProcessingProviderForAddress(c: Context<HonoCustomType>, address: string) {
+// null means no site model is available; undefined means access could not be determined.
+export async function getMailProcessingProviderForAddress(
+    c: Context<HonoCustomType>, address: string,
+): Promise<MailProcessingProvider | null | undefined> {
     if (!getBooleanValue(c.env.ENABLE_MAIL_PROCESSING)) return null;
     const provider = getMailProcessingProvider(c.env);
     if (!provider) return null;
@@ -28,11 +39,11 @@ export async function getMailProcessingProviderForAddress(c: Context<HonoCustomT
         const settings = JSON.parse(value) as AiExtractSettings | null;
         if (typeof settings?.enableAllowList !== 'boolean'
             || !Array.isArray(settings.allowList)
-            || !settings.allowList.every(pattern => typeof pattern === 'string')) return null;
+            || !settings.allowList.every(pattern => typeof pattern === 'string')) return undefined;
         return isAddressInAiAllowlist(settings, address) ? provider : null;
     } catch (error) {
         console.error('Failed to read mail AI allowlist:', error instanceof Error ? error.name : 'Unknown error');
-        return null;
+        return undefined;
     }
 }
 

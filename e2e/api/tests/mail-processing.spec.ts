@@ -1,10 +1,37 @@
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
-import { createTestAddress, deleteAddress, TEST_DOMAIN, WORKER_URL } from '../../fixtures/test-helpers';
+import { createTestAddress, deleteAddress, TEST_DOMAIN, WORKER_URL, WORKER_URL_ENV_OFF } from '../../fixtures/test-helpers';
 
 const endpoint = (id: number | string, action: string = 'summarize') => `${WORKER_URL}/api/mails/${id}/${action}`;
 const resultHeaders = { 'x-test-mail-processing-provider': 'workers-ai', 'x-lang': 'en' };
 const auth = (jwt: string) => ({ Authorization: `Bearer ${jwt}` });
+
+test('browser-configured models have an independent default-off flag', async ({ request }) => {
+  const mailbox = await createTestAddress(request, 'custom-settings-');
+  const getSettings = async (overrides = {}) => {
+    const response = await request.get(`${WORKER_URL}/api/settings`, { headers: { ...auth(mailbox.jwt), ...overrides } });
+    expect(response.ok()).toBe(true);
+    return response.json();
+  };
+  const custom = { 'x-test-custom-mail-processing': 'true' };
+  try {
+    expect(await getSettings()).toMatchObject({ enableMailProcessing: false, enableCustomMailProcessing: false });
+    expect(await getSettings(custom)).toMatchObject({ enableMailProcessing: false, enableCustomMailProcessing: true });
+    expect(await getSettings({ ...custom, ...resultHeaders })).toMatchObject({
+      enableMailProcessing: true, enableCustomMailProcessing: false,
+    });
+    const blocked = { ...resultHeaders, 'x-test-ai-allowlist': '{"enableAllowList":true,"allowList":[]}' };
+    expect(await getSettings({ ...custom, ...blocked })).toMatchObject({
+      enableMailProcessing: false, enableCustomMailProcessing: true,
+    });
+    expect((await request.post(endpoint(1), {
+      headers: { ...custom, ...blocked, ...auth(mailbox.jwt) },
+      data: { subject: 'Fake mail', text: 'Synthetic body' },
+    })).status()).toBe(403);
+  } finally {
+    await deleteAddress(request, mailbox.jwt);
+  }
+});
 
 async function seedMail(request: APIRequestContext, address: string, jwt: string, mime: string, body: string, subject = 'An update') {
   const response = await request.post(`${WORKER_URL}/__test/seed_mail`, { data: {
@@ -15,6 +42,91 @@ async function seedMail(request: APIRequestContext, address: string, jwt: string
   expect(inbox.ok()).toBe(true);
   return (await inbox.json()).results[0];
 }
+
+test('custom proxy accepts public HTTPS model hosts and preserves mailbox authorization', async ({ request }) => {
+  const owner = await createTestAddress(request, 'proxy-owner-');
+  const other = await createTestAddress(request, 'proxy-other-');
+  const origin = 'https://mail-processing.e2e.invalid';
+  const publicBase = origin + '/v1';
+  const enableProxy = {
+    'x-test-https': 'true',
+    'x-test-custom-mail-processing': 'true',
+    'x-lang': 'en',
+  };
+  const headers = { ...enableProxy, ...auth(owner.jwt) };
+  const key = 'e2e-mail-processing-key';
+  const data = { action: 'summarize', protocol: 'openai-chat', baseUrl: publicBase, model: 'e2e-mail-model', apiKey: key, subject: 'Sample order', text: '' };
+  try {
+    const mail = await seedMail(request, owner.address, owner.jwt, 'text/plain', 'Original body');
+    const url = endpoint(mail.id, 'custom-model');
+    const checkBase = (baseUrl: string, headers: Record<string, string>) =>
+      request.get(`${WORKER_URL}/api/mails/custom-model`, { headers, params: { baseUrl } });
+    const preflight = await checkBase(publicBase, headers);
+    expect(preflight.headers()['cache-control']).toBe('no-store');
+    expect(await preflight.json()).toEqual({ allowed: true });
+    expect(await (await checkBase('https://api.another.example.com/v2', headers)).json()).toEqual({ allowed: true });
+    expect((await checkBase(publicBase, enableProxy)).status()).toBe(401);
+    expect(await (await checkBase(publicBase, { ...headers, 'x-test-https': 'false' })).json()).toEqual({ allowed: false });
+    expect(await (await checkBase(publicBase, { ...headers, 'x-test-custom-mail-processing': 'false' })).json()).toEqual({ allowed: false });
+    expect(await (await checkBase(publicBase, { ...headers, ...resultHeaders })).json()).toEqual({ allowed: false });
+    for (const protocol of ['openai-chat', 'openai-responses', 'claude-messages']) {
+      const summary = await request.post(url, { headers, data: { ...data, protocol } });
+      expect(summary.status(), await summary.text()).toBe(200);
+      expect(summary.headers()['cache-control']).toBe('no-store');
+      expect(await summary.json()).toEqual({ text: 'Summary (en): Sample order' });
+    }
+    const html = '<a href="https://example.test/order">View order</a>';
+    const translation = await request.post(url, {
+      headers,
+      data: { ...data, action: 'translate', text: undefined, html },
+    });
+    expect(translation.status(), await translation.text()).toBe(200);
+    expect(await translation.json()).toEqual({
+      subject: 'Translation (en): Sample order',
+      html: '<a href="https://example.test/order">Translation (en): View order</a>',
+    });
+    expect((await request.post(url, { headers: enableProxy, data })).status()).toBe(401);
+    expect((await request.post(url, { headers: { ...enableProxy, ...auth(other.jwt) }, data })).status()).toBe(404);
+    expect((await request.post(url, { headers: { ...headers, 'x-test-https': 'false' }, data })).status()).toBe(403);
+    expect((await request.post(url, { headers: { ...headers, 'x-test-custom-mail-processing': 'false' }, data })).status()).toBe(403);
+    expect((await request.post(url, { headers: { ...headers, ...resultHeaders }, data })).status()).toBe(403);
+    for (const baseUrl of [publicBase + '?x=1', publicBase.replace('https:', 'http:'),
+      'https://localhost/', 'https://model.internal/', 'https://127.0.0.1/', 'https://[::1]/']) {
+      expect(await (await checkBase(baseUrl, headers)).json()).toEqual({ allowed: false });
+      expect((await request.post(url, { headers, data: { ...data, baseUrl } })).status()).toBe(403);
+    }
+    const redirected = await request.post(url, { headers, data: { ...data, baseUrl: origin + '/redirect' } });
+    expect(redirected.status()).toBe(502);
+    const malformed = await request.post(url, { headers: { ...headers, 'content-type': 'application/json' }, data: Buffer.from(`{"apiKey":"${key}" broken`) });
+    expect(malformed.status()).toBe(400);
+    expect(await malformed.text()).not.toContain(key);
+    const original = await request.get(`${WORKER_URL}/api/mails?limit=1&offset=0`, { headers: auth(owner.jwt) });
+    expect((await original.json()).results[0]).toEqual(mail);
+  } finally {
+    await Promise.all([deleteAddress(request, owner.jwt), deleteAddress(request, other.jwt)]);
+  }
+});
+
+test('the browser can use custom models without the public-fetch flag but the Worker will not proxy', async ({ request }) => {
+  test.skip(!WORKER_URL_ENV_OFF, 'WORKER_URL_ENV_OFF is not configured');
+  const { jwt, address_id } = await createTestAddress(request, 'proxy-no-public-fetch-', TEST_DOMAIN, WORKER_URL_ENV_OFF);
+  const headers = { ...auth(jwt), 'x-test-https': 'true', 'x-test-custom-mail-processing': 'true' };
+  const baseUrl = 'https://mail-processing.e2e.invalid/v1';
+  try {
+    const settings = await request.get(`${WORKER_URL_ENV_OFF}/api/settings`, { headers });
+    expect(await settings.json()).toMatchObject({ enableCustomMailProcessing: true });
+    const check = await request.get(`${WORKER_URL_ENV_OFF}/api/mails/custom-model`, { headers, params: { baseUrl } });
+    expect(await check.json()).toEqual({ allowed: false });
+    const proxy = await request.post(`${WORKER_URL_ENV_OFF}/api/mails/1/custom-model`, {
+      headers, data: { action: 'summarize', protocol: 'openai-chat', baseUrl, model: 'e2e-mail-model',
+        apiKey: 'e2e-mail-processing-key', subject: 'A test message', text: 'Synthetic body' },
+    });
+    expect(proxy.status()).toBe(403);
+  } finally {
+    const deleted = await request.delete(`${WORKER_URL_ENV_OFF}/admin/delete_address/${address_id}`);
+    expect(deleted.ok()).toBe(true);
+  }
+});
 
 for (const provider of ['workers-ai', 'openai-chat', 'openai-responses', 'claude-messages']) {
   test(`${provider} processes only the requested mail and leaves the original unchanged`, async ({ request }) => {
@@ -56,7 +168,7 @@ test('requires an enabled feature, configured provider, and mailbox ownership', 
     const settings = await request.get(`${WORKER_URL}/api/settings`, { headers: auth(owner.jwt) });
     expect((await settings.json()).enableMailProcessing).toBe(false);
     const enabledSettings = await request.get(`${WORKER_URL}/api/settings`, { headers: { ...resultHeaders, ...auth(owner.jwt) } });
-    expect((await enabledSettings.json()).enableMailProcessing).toBe(true);
+    expect(await enabledSettings.json()).toMatchObject({ enableMailProcessing: true, enableMailProcessingReadFromServer: false });
     const disabledHeaders = { ...resultHeaders, ...auth(owner.jwt), 'x-test-mail-processing-enabled': 'false' };
     const disabled = await request.get(`${WORKER_URL}/api/settings`, { headers: disabledHeaders });
     expect(disabled.status()).toBe(200);
@@ -148,6 +260,86 @@ test('accepts HTML only for translation and rejects an invalid model response', 
   }
 });
 
+test('validates browser-provided content before the optional rate limiter', async ({ request }) => {
+  const { address, jwt } = await createTestAddress(request, 'process-limit');
+  try {
+    const mail = await seedMail(request, address, jwt, 'text/plain', 'Stored text');
+    const headers = {
+      ...resultHeaders, ...auth(jwt),
+      'x-test-mail-processing-rate-limited': 'true', 'cf-connecting-ip': '192.0.2.1',
+    };
+    for (const [data, status] of [
+      [{ subject: '', text: '' }, 422],
+      [{ subject: '', text: 'a'.repeat(24_001) }, 413],
+      [{ subject: '', text: 'Valid text' }, 429],
+    ] as const) {
+      const response = await request.post(endpoint(mail.id), { headers, data });
+      expect(response.status(), await response.text()).toBe(status);
+    }
+  } finally {
+    await deleteAddress(request, jwt);
+  }
+});
+
+test('server-read mode parses owned mail and shares the input limit with client mode', async ({ request }) => {
+  const owner = await createTestAddress(request, 'server-mail');
+  const other = await createTestAddress(request, 'server-other');
+  const clientHeaders = { ...resultHeaders, ...auth(owner.jwt) };
+  const serverHeaders = { ...clientHeaders, 'x-test-mail-processing-read-from-server': 'true' };
+  try {
+    const settings = await request.get(`${WORKER_URL}/api/settings`, { headers: serverHeaders });
+    expect(await settings.json()).toMatchObject({ enableMailProcessing: true, enableMailProcessingReadFromServer: true });
+
+    const mail = await seedMail(request, owner.address, owner.jwt, 'text/plain', 'Stored pickup instructions', 'Original subject');
+    const summary = await request.post(endpoint(mail.id), {
+      headers: serverHeaders, data: { subject: 'Ignored', text: 'Ignored' },
+    });
+    expect(summary.status()).toBe(200);
+    expect(await summary.json()).toEqual({ text: 'Summary (en): Subject: Original subject\n\nStored pickup instructions' });
+    const plain = await request.post(endpoint(mail.id, 'translate'), {
+      headers: serverHeaders, data: { format: 'text', targetLanguage: 'ja' },
+    });
+    expect(await plain.json()).toEqual({ subject: 'Translation (ja): Original subject', text: 'Translation (ja): Stored pickup instructions' });
+    const fallback = await request.post(endpoint(mail.id, 'translate'), {
+      headers: serverHeaders, data: { format: 'html' },
+    });
+    expect(await fallback.json()).toEqual({ subject: 'Translation (en): Original subject', text: 'Translation (en): Stored pickup instructions' });
+    for (const action of ['summarize', 'translate']) {
+      const response = await request.post(endpoint(mail.id, action), {
+        headers: { ...serverHeaders, ...auth(other.jwt) }, data: {},
+      });
+      expect(response.status()).toBe(404);
+    }
+
+    const html = '<table style="color: #175e54"><tr><td>'
+      + '<a href="https://example.test/pickup?ref=12&amp;slot=3">Open details</a></td></tr></table>'
+      + '<p>Some long content. </p>'.repeat(510);
+    expect(html.length).toBeGreaterThan(12_000);
+    const stored = await seedMail(request, owner.address, owner.jwt, 'text/html', html, 'HTML pickup');
+    const url = endpoint(stored.id, 'translate');
+    const standard = await request.post(url, { headers: serverHeaders, data: { format: 'html' } });
+    expect(standard.status(), await standard.text()).toBe(200);
+    const result = await standard.json();
+    expect(result.html).toContain('<a href="https://example.test/pickup?ref=12&amp;slot=3">Translation (en): Open details</a>');
+    expect(result.html).toContain('<table style="color: #175e54">');
+    const textOnly = await request.post(url, { headers: serverHeaders, data: { format: 'text' } });
+    expect(await textOnly.json()).toEqual({ subject: 'Translation (en): HTML pickup', text: '' });
+    for (const [headers, data] of [[serverHeaders, { format: 'html' }], [clientHeaders, { subject: 'HTML pickup', html }]] as const) {
+      const limited = await request.post(url, {
+        headers: { ...headers, 'x-test-mail-processing-max-input-length': '12000' }, data,
+      });
+      expect(limited.status()).toBe(413);
+      const larger = await request.post(url, {
+        headers: { ...headers, 'x-test-mail-processing-max-input-length': '24000' }, data,
+      });
+      expect(larger.status(), await larger.text()).toBe(200);
+    }
+  } finally {
+    await deleteAddress(request, owner.jwt);
+    await deleteAddress(request, other.jwt);
+  }
+});
+
 test('all providers use the existing AI allowlist, including wildcard entries', async ({ request }) => {
   const allowed = await createTestAddress(request, 'processallowed');
   const denied = await createTestAddress(request, 'processdenied');
@@ -180,7 +372,7 @@ test('rejects empty or oversized mail, provider errors, and truncated Workers AI
     const mail = await seedMail(request, address, jwt, 'text/plain', 'Stored body');
     const url = endpoint(mail.id, 'translate');
     for (const [body, status] of [
-      ['', 422], ['a'.repeat(12_001), 413], ['fixture-provider-failure', 502], ['fixture-token-limit', 502],
+      ['', 422], ['a'.repeat(24_001), 413], ['fixture-provider-failure', 502], ['fixture-token-limit', 502],
       ['fixture-invalid-translation', 502], ['a'.repeat(100_000), 413],
     ] as const) {
       const response = await request.post(url, { headers, data: { subject: body ? 'An update' : '', text: body } });
@@ -216,6 +408,35 @@ test('Workers AI rejects truncated summaries and accepts a normal stop', async (
   }
 });
 
+test('keeps the generic failure response for incomplete model output and timeout', async ({ request }) => {
+  const { address, jwt } = await createTestAddress(request, 'html-limits');
+  try {
+    const mail = await seedMail(request, address, jwt, 'text/html', '<p>fixture-token-limit</p>');
+    const translate = endpoint(mail.id, 'translate');
+    for (const provider of ['workers-ai', 'openai-chat', 'openai-responses', 'claude-messages']) {
+      const headers = { ...resultHeaders, ...auth(jwt), 'x-test-mail-processing-provider': provider };
+      const truncated = await request.post(translate, {
+        headers: { ...headers, 'x-test-mail-processing-read-from-server': 'true' }, data: { format: 'html' },
+      });
+      expect(truncated.status()).toBe(502);
+      const message = 'The AI service could not process this email. Try again later.';
+      expect(await truncated.text()).toBe(message);
+      for (const url of [translate, endpoint(mail.id)]) {
+        const text = await request.post(url, { headers, data: { subject: 'Test', text: 'fixture-token-limit' } });
+        expect(text.status()).toBe(502);
+        expect(await text.text()).toBe(message);
+      }
+    }
+
+    const headers = { ...resultHeaders, ...auth(jwt), 'x-test-mail-processing-provider': 'openai-responses' };
+    const timeout = await request.post(translate, { headers, data: { subject: 'Test', html: '<p>fixture-provider-timeout</p>' } });
+    expect(timeout.status()).toBe(502);
+    expect(await timeout.text()).toBe('The AI service could not process this email. Try again later.');
+  } finally {
+    await deleteAddress(request, jwt);
+  }
+});
+
 test('uses the requested language and the configured Worker prompts', async ({ request }) => {
   const { address, jwt } = await createTestAddress(request, 'process-links');
   try {
@@ -242,7 +463,12 @@ test('unreadable or invalid allowlist settings disable new AI actions without br
   const { address, jwt } = await createTestAddress(request, 'process-list-error');
   try {
     const mail = await seedMail(request, address, jwt, 'text/plain', 'A test message.');
-    const headers = { ...resultHeaders, ...auth(jwt) };
+    const baseUrl = 'https://mail-processing.e2e.invalid/v1';
+    const headers = {
+      ...resultHeaders, ...auth(jwt),
+      'x-test-https': 'true',
+      'x-test-custom-mail-processing': 'true',
+    };
     const url = `${WORKER_URL}/api/settings`;
     const normal = await (await request.get(url, { headers })).json();
     expect(normal.enableMailProcessing).toBe(true);
@@ -250,6 +476,17 @@ test('unreadable or invalid allowlist settings disable new AI actions without br
       headers: { ...headers, 'x-test-ai-allowlist': '{"enableAllowList":false,"allowList":[]}' },
     });
     expect((await disabled.json()).enableMailProcessing).toBe(true);
+    const proxy = (headers: Record<string, string>) => request.post(endpoint(mail.id, 'custom-model'), {
+      headers, data: {
+        action: 'summarize', protocol: 'openai-chat', baseUrl, model: 'e2e-mail-model',
+        apiKey: 'e2e-mail-processing-key', subject: 'An update', text: 'A test message.',
+      },
+    });
+    const outsideAllowlist = { ...headers, 'x-test-ai-allowlist': '{"enableAllowList":true,"allowList":[]}' };
+    expect(await (await request.get(url, { headers: outsideAllowlist })).json()).toMatchObject({
+      enableMailProcessing: false, enableCustomMailProcessing: true,
+    });
+    expect((await proxy(outsideAllowlist)).status()).toBe(200);
     for (const [name, value] of [
       ['x-test-fail-ai-allowlist', 'read'],
       ['x-test-fail-ai-allowlist', 'json'],
@@ -262,11 +499,13 @@ test('unreadable or invalid allowlist settings disable new AI actions without br
       expect(settings.status(), await settings.text()).toBe(200);
       expect(await settings.json()).toEqual({
         address, send_balance: normal.send_balance, new_address_token: null, enableMailProcessing: false,
+        enableMailProcessingReadFromServer: false, enableCustomMailProcessing: false,
       });
       const action = await request.post(endpoint(mail.id), {
         headers: failingHeaders, data: { subject: 'An update', text: 'A test message.' },
       });
       expect(action.status()).toBe(403);
+      expect((await proxy(failingHeaders)).status()).toBe(403);
     }
   } finally {
     await deleteAddress(request, jwt);
