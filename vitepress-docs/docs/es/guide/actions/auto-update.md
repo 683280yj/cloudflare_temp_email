@@ -6,8 +6,8 @@ La actualización automática no ejecutará archivos SQL para la base de datos D
 :::
 
 1. Abre la página `Actions` del repositorio, busca `Upstream Sync` y haz clic en `enable workflow` para activar el `workflow`.
-2. (Opcional) Para sincronizar automáticamente los commits que cambian `.github/workflows/*`, crear un acceso personal fino agrainado token con alcance sólo a su tenedor con `Contents: Read and write` y `Workflows: Read and write`. Agregue como un secreto del repositorio llamado `UPSTREAM_SYNC_TOKEN` en `Settings → Secrets and variables → Actions` de su fork. No coloque el token en los archivos de configuración ni lo commita en el repositorio.
-3. Cuando no está establecido, el flujo de trabajo utiliza el `GITHUB_TOKEN` predeterminado y solicita explícitamente `contents: write` para sincronizar los commits ordinarios. Si reporta `workflow scope or permission to merge`, el token no puede sincronizar los cambios de flujo de trabajo. Configure `UPSTREAM_SYNC_TOKEN` como se describe arriba, o utilice `Sync fork` en la página inicial del repositorio para sincronizar manualmente.
+2. Genere una clave SSH dedicada con `ssh-keygen -t ed25519 -N "" -f upstream-sync-key`. Añada `upstream-sync-key.pub` en `Settings → Deploy keys` de su fork y active **Allow write access**.
+3. Guarde el contenido de la clave privada `upstream-sync-key` como secreto de Actions `UPSTREAM_SYNC_DEPLOY_KEY` en `Settings → Secrets and variables → Actions`. No incluya la clave privada en el repositorio. La clave solo puede escribir en este fork.
 4. Puede personalizar el intervalo de actualización modificando la configuración `schedule` en `Upstream Sync`, consulte [expresiones cron](https://crontab.guru/).
 
 Si usas `Sync fork` en GitHub, ejecuta manualmente los flujos de despliegue del backend y del frontend que uses.

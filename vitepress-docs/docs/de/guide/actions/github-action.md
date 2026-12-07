@@ -27,7 +27,7 @@ Gehen Sie dann zur Repositorie-Seite `Settings` -> `Secrets and variables` -> `A
    | ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
    | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare-Konto-ID, [Referenzdokumentation](https://developers.cloudflare.com/workers/wrangler/ci-cd/#cloudflare-account-id) |
    | `CLOUDFLARE_API_TOKEN`  | Cloudflare API-Token, [Referenzdokumentation](https://developers.cloudflare.com/workers/wrangler/ci-cd/#api-token)           |
-   | `UPSTREAM_SYNC_TOKEN`  | (Opcional) Nur von `Upstream Sync` verwendet. Verwenden Sie eine fein abgestufte PAT, die ausschließlich auf Ihrem Fork beschränkt ist, mit `Contents: Read and write` und `Workflows: Read and write`; bei Nichterstellen wird standardmäßig `GITHUB_TOKEN` verwendet. Siehe [auto-update-Konfiguration](./auto-update.md) |
+   | `UPSTREAM_SYNC_DEPLOY_KEY` | Schreibberechtigter SSH-Deploy-Key nur für dieses Repository für `Upstream Sync`; siehe [Konfiguration der automatischen Aktualisierung](./auto-update.md). |
 
 - Worker-Backend `secrets`
 
@@ -79,4 +79,4 @@ Wenn Sie `Upstream Sync` für automatische Updates verwenden möchten und gleich
 1. Öffnen Sie die `Actions`-Seite des Repositoriums, finden Sie `Upstream Sync` und klicken Sie auf `enable workflow`, um den `workflow` zu aktivieren.
 2. Falls `Upstream Sync` fehlschlägt, gehen Sie zur Homepage des Repositoriums und klicken Sie auf `Sync`, um das Synchronisieren manuell durchzuführen.
 
-(Opcional) Konfigurieren Sie `UPSTREAM_SYNC_TOKEN`, um Änderungen im Workflow automatisch zu synchronisieren; ansonsten wird der Standard-Token verwendet. Siehe [Auto-Update-Konfiguration](./auto-update.md) für die erforderlichen Berechtigungen und Einrichtungsschritte.
+Konfigurieren Sie einen schreibberechtigten Deploy-Key und `UPSTREAM_SYNC_DEPLOY_KEY`, um Workflow-Änderungen automatisch zu synchronisieren. Siehe [Konfiguration der automatischen Aktualisierung](./auto-update.md).

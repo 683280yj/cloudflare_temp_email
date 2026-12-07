@@ -22,6 +22,7 @@
 
 ### Fehlerbehebungen
 
+- fix: |Automatische Aktualisierung| Synchronisiert Workflow-Änderungen des Upstream-Repositories mit einem auf dieses Repository begrenzten SSH-Deploy-Key ohne persönliches Token.
 - fix: |Telegram| Unterstützt die optionale Authentifizierung für Telegram-Webhooks unter der bisherigen URL. Bot-API-Antworten in der Webhook-Response bleiben erhalten.
 - fix: |CI| Dem PR-Agent-Workflow nur Lesezugriff auf die Repository-Inhalte gewähren.
 - fix: |Frontend-i18n| Literale `@` in den Meldungen für en, zh, de, es, ja und pt-BR als `{'@'}` maskieren. Das betrifft den Platzhalter `forward@example.com` und den Hinweis zum E-Mail-Format bei OAuth2. Damit tritt der vue-i18n-Fehler „Invalid linked format“ nicht mehr auf. Ein neuer Test rendert alle Meldungen aller Sprachen.

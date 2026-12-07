@@ -22,6 +22,7 @@
 
 ### 问题修复
 
+- fix: |自动更新| 使用仅限当前仓库的 SSH 部署密钥同步上游 workflow 变更，无需个人访问令牌。
 - fix: |Telegram| 支持可选的 Telegram Webhook 密钥校验，沿用现有 Webhook URL。 同时保留通过 Webhook 响应返回的 Bot API 回复。
 - fix: |CI| 将 PR-Agent 工作流的仓库内容权限设为只读。
 - fix: |前端 i18n| 转义 en、zh、de、es、ja、pt-BR 消息中的字面量 `@`（`forward@example.com` 占位符和 OAuth2 邮箱格式提示）为 `{'@'}`，避免 vue-i18n 渲染这些文案时报 "Invalid linked format"；新增测试会渲染所有语言的全部消息

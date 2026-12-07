@@ -22,6 +22,7 @@
 
 ### Correcciones de errores
 
+- fix: |Actualización automática| Sincroniza los cambios de workflows del repositorio original mediante una clave SSH limitada a este repositorio, sin token personal.
 - fix: |Telegram| Añade autenticación opcional para el webhook de Telegram y conserva su URL actual. Conserva las respuestas a la API del bot incluidas en la respuesta del webhook.
 - fix: |CI| Limitar a solo lectura el acceso del flujo de trabajo de PR-Agent al contenido del repositorio.
 - fix: |Internacionalización del frontend| Escapar la arroba literal `@` como `{'@'}` en los mensajes de en, zh, de, es, ja y pt-BR, incluidos el marcador de posición `forward@example.com` y la ayuda sobre el formato del correo de OAuth2. Con ello se evita el error «Invalid linked format» de vue-i18n. La nueva prueba renderiza todos los mensajes de todos los idiomas.

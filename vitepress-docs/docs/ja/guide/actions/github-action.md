@@ -27,7 +27,7 @@
    | ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
    | `CLOUDFLARE_ACCOUNT_ID` | CloudflareアカウントID、[参照ドキュメント](https://developers.cloudflare.com/workers/wrangler/ci-cd/#cloudflare-account-id) |
    | `CLOUDFLARE_API_TOKEN`  | Cloudflare APIトークン、[参照ドキュメント](https://developers.cloudflare.com/workers/wrangler/ci-cd/#api-token)           |
-   | `UPSTREAM_SYNC_TOKEN`  | (オプション) `Upstream Sync` でのみ使用。`Contents: Read and write` および `Workflows: Read and write` を使用して、自分のフォークに限定された細かいPATを設定します。設定されていない場合はデフォルトで `GITHUB_TOKEN` が使用されます。[auto-update設定](./auto-update.md)を参照してください。 |
+   | `UPSTREAM_SYNC_DEPLOY_KEY` | `Upstream Sync` 用の、このリポジトリに限定した書き込み可能な SSH デプロイキー。[自動更新の設定](./auto-update.md)を参照してください。 |
 
 - Worker バックエンド `secrets`
 
@@ -79,4 +79,4 @@
 1. リポジトリの`Actions`ページを開き、`Upstream Sync`を探し、`enable workflow`をクリックして`workflow`を有効にします。
 2. `Upstream Sync`が失敗した場合は、リポジトリのホームページに移動し、`Sync`をクリックして手動で同期してください。
 
-（オプション）`UPSTREAM_SYNC_TOKEN`を設定して、ワークフローの変更を自動的に同期させることができます。そうでない場合は、デフォルトのトークンが使用されます。必要な権限と設定手順については、[auto-update設定](./auto-update.md)を参照してください。
+ワークフローの変更を自動同期するには、書き込み可能なデプロイキーと `UPSTREAM_SYNC_DEPLOY_KEY` を設定します。[自動更新の設定](./auto-update.md)を参照してください。

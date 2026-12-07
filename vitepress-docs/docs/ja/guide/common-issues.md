@@ -59,6 +59,6 @@
 
 | 問題                                                      | 解決策                                                                                     |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `Upstream Sync`は`workflow scope or permission to merge`を報告します | このトークンはワークフローファイルを同期する権限がありません。フォーク用に`UPSTREAM_SYNC_TOKEN`を`Contents: Read and write`および`Workflows: Read and write`に設定してください。[自動更新設定](/ja/guide/actions/auto-update)を参照してください。または、リポジトリのホームページで`Sync fork`を使用して手動で同期することもできます。 |
+| `Upstream Sync`: `workflow scope or permission to merge` | 古いトークンではワークフローファイルを更新できません。[自動更新の設定](/ja/guide/actions/auto-update)に従って同期ワークフローと書き込み可能なデプロイキーを設定するか、`Sync fork` を手動で実行してください。 |
 | Github Actionのデプロイ後、CFは常にプレビューブランチを表示します | フロントエンドブランチがGithub Actionのフロントエンドデプロイブランチと一致しているか確認するには、CFページ設定に移動してください。 |
 | Page Functionsを通じてバックエンドリクエストを転送しながら、GitHub Actions の自動更新を利用する | `Deploy Frontend with page function`ワークフローを有効にし、`PAGE_TOML`シークレットを設定します。`pages/wrangler.toml`を`PAGE_TOML`にコピーし、`service`を自分のWorkerバックエンド名に変更します。このワークフローは同じオリジンリクエストを使用し、`FRONTEND_ENV`は不要です。 |
